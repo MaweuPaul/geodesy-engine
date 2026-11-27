@@ -92,3 +92,48 @@ func TestToECEF(t *testing.T) {
 		})
 	}
 }
+
+func TestToGeodeticValidation(t *testing.T) {
+	testCases := []struct {
+		name    string
+		x       float64
+		y       float64
+		z       float64
+		ell     Ellipsoid
+		wantErr bool
+	}{
+		// valid points
+		{"valid Nairobi", 5105860.6371, 3822716.4445, -142901.6315, WGS84(), false},
+		{"valid north pole", 0, 0, 6356752.314245, WGS84(), false},
+		{"valid south pole", 0, 0, -6356752.314245, WGS84(), false},
+		{"valid equator", 6378137, 0, 0, WGS84(), false},
+		{"valid Sydney (negative X and Z)", -4646093.4773, 2553229.5358, -3534404.7109, WGS84(), false},
+
+		// NaN
+		{"NaN X", math.NaN(), 0, 0, WGS84(), true},
+		{"NaN Y", 0, math.NaN(), 0, WGS84(), true},
+		{"NaN Z", 0, 0, math.NaN(), WGS84(), true},
+
+		// infinity
+		{"+Inf X", math.Inf(1), 0, 0, WGS84(), true},
+		{"-Inf Y", 0, math.Inf(-1), 0, WGS84(), true},
+		{"+Inf Z", 0, 0, math.Inf(1), WGS84(), true},
+
+		// centre of the Earth
+		{"origin", 0, 0, 0, WGS84(), true},
+
+		// invalid ellipsoid with a valid point
+		{"invalid ellipsoid", 6378137, 0, 0, Ellipsoid{}, true},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := ToGeodetic(ECEFCoord{X: tc.x, Y: tc.y, Z: tc.z}, tc.ell)
+			gotErr := err != nil
+			if gotErr != tc.wantErr {
+				t.Errorf("ToGeodetic(%v, %v, %v): err = %v, wantErr = %v",
+					tc.x, tc.y, tc.z, err, tc.wantErr)
+			}
+		})
+	}
+}

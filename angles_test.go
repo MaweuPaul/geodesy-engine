@@ -13,7 +13,6 @@ func TestDegToRad(t *testing.T) {
 		degrees  float64
 		expected float64
 	}{
-
 		// Standard / cardinal angles
 		{name: "zero degrees", degrees: 0, expected: 0},
 		{name: "30 degrees", degrees: 30, expected: math.Pi / 6},

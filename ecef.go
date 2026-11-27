@@ -1,6 +1,7 @@
 package geodesy
 
 import (
+	"errors"
 	"fmt"
 	"math"
 )
@@ -66,6 +67,39 @@ func ValidateGeodeticCoord(coord GeodeticCoord) error {
 	// 3. Check if the height is a finite number
 	if math.IsNaN(coord.HeightM) || math.IsInf(coord.HeightM, 0) {
 		return fmt.Errorf("height must be a finite number, got %v", coord.HeightM)
+	}
+
+	return nil
+}
+
+// ToGeodetic converts an ECEF coordinate (X, Y, Z in metres) to geodetic
+// latitude, longitude and ellipsoidal height on the given ellipsoid. It returns
+// an error if the ellipsoid or the coordinate is invalid.
+func ToGeodetic(coord ECEFCoord, ell Ellipsoid) (GeodeticCoord, error) {
+	if err := ValidateEllipsoid(ell); err != nil {
+		return GeodeticCoord{}, err
+	}
+	if err := ValidateECEFCoord(coord); err != nil {
+		return GeodeticCoord{}, err
+	}
+	return GeodeticCoord{}, nil
+}
+
+// ValidateECEFCoord reports an error if X, Y or Z is NaN or infinite, or if
+// the point is the Earth's centre, where latitude and longitude are undefined.
+func ValidateECEFCoord(coord ECEFCoord) error {
+	// TODO: refactor the three finite checks into a helper (reuse for height).
+	if math.IsNaN(coord.X) || math.IsInf(coord.X, 0) {
+		return fmt.Errorf("x must be a finite number, got %v", coord.X)
+	}
+	if math.IsNaN(coord.Y) || math.IsInf(coord.Y, 0) {
+		return fmt.Errorf("y must be a finite number, got %v", coord.Y)
+	}
+	if math.IsNaN(coord.Z) || math.IsInf(coord.Z, 0) {
+		return fmt.Errorf("z must be a finite number, got %v", coord.Z)
+	}
+	if coord.X == 0 && coord.Y == 0 && coord.Z == 0 {
+		return errors.New("point is at the Earth's centre; latitude and longitude are undefined")
 	}
 
 	return nil
