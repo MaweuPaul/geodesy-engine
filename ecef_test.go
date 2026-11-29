@@ -184,3 +184,52 @@ func TestToGeodetic(t *testing.T) {
 
 	}
 }
+
+// TestRoundTrip checks that ToGeodetic undoes ToECEF: converting a point to
+// ECEF and back must return the starting coordinate. No reference values are
+// needed, so it can cover awkward points (near the poles, the date line,
+// below the ellipsoid) that the fixed-value tests don't.
+func TestRoundTrip(t *testing.T) {
+	testCases := []struct {
+		name string
+		lat  float64
+		lon  float64
+		h    float64
+	}{
+		{"origin", 0, 0, 0},
+		{"Nairobi", -1.2921, 36.8219, 1795},
+		{"Sydney", -33.8688, 151.2093, 58},
+		{"south west", -45, -120, 500},
+		{"near north pole", 89.9999, 10, 0},
+		{"near south pole", -89.9999, -10, 0},
+		{"near date line east", 10, 179.9999, 0},
+		{"near date line west", 10, -179.9999, 0},
+		{"below ellipsoid", 31.5, 35.5, -430}, // Dead Sea shore
+		{"aircraft altitude", 51.5, -0.1, 10000},
+		{"satellite altitude", 20, 60, 20200000}, // GPS orbit
+	}
+	ell := WGS84()
+	const angleTol = 1e-8
+	const heightTol = 1e-3
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			start := GeodeticCoord{LatitudeDeg: tc.lat, LongitudeDeg: tc.lon, HeightM: tc.h}
+			ecef, err := ToECEF(start, ell)
+			if err != nil {
+				t.Fatalf("ToECEF: unexpected error: %v", err)
+			}
+			got, err := ToGeodetic(ecef, ell)
+			if err != nil {
+				t.Fatalf("ToGeodetic: unexpected error: %v", err)
+			}
+			if !almostEqual(got.LatitudeDeg, tc.lat, angleTol) ||
+				!almostEqual(got.LongitudeDeg, tc.lon, angleTol) ||
+				!almostEqual(got.HeightM, tc.h, heightTol) {
+				t.Errorf("round trip of (%.10f, %.10f, %.4f) gave (%.10f, %.10f, %.4f), want within %g deg, %g m",
+					tc.lat, tc.lon, tc.h,
+					got.LatitudeDeg, got.LongitudeDeg, got.HeightM,
+					angleTol, heightTol)
+			}
+		})
+	}
+}
