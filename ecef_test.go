@@ -46,6 +46,8 @@ func TestToECEFValidation(t *testing.T) {
 }
 
 func TestToECEF(t *testing.T) {
+	wgs84 := WGS84()
+	clarke := Clarke1880RGS()
 	tests := []struct {
 		name  string
 		lat   float64
@@ -54,28 +56,33 @@ func TestToECEF(t *testing.T) {
 		wantX float64
 		wantY float64
 		wantZ float64
+		ell   Ellipsoid
 	}{
 		// hand-checkable: exact values from a and b
-		{"equator prime meridian", 0, 0, 0, 6378137, 0, 0},
-		{"equator 90 E", 0, 90, 0, 0, 6378137, 0},
-		{"equator 90 W", 0, -90, 0, 0, -6378137, 0},
-		{"equator 180", 0, 180, 0, -6378137, 0, 0},
-		{"north pole", 90, 0, 0, 0, 0, 6356752.314245},
-		{"south pole", -90, 0, 0, 0, 0, -6356752.314245},
-		{"equator 1000 m up", 0, 0, 1000, 6379137, 0, 0},
+		{"equator prime meridian", 0, 0, 0, 6378137, 0, 0, wgs84},
+		{"equator 90 E", 0, 90, 0, 0, 6378137, 0, wgs84},
+		{"equator 90 W", 0, -90, 0, 0, -6378137, 0, wgs84},
+		{"equator 180", 0, 180, 0, -6378137, 0, 0, wgs84},
+		{"north pole", 90, 0, 0, 0, 0, 6356752.314245, wgs84},
+		{"south pole", -90, 0, 0, 0, 0, -6356752.314245, wgs84},
+		{"equator 1000 m up", 0, 0, 1000, 6379137, 0, 0, wgs84},
 
 		// general points (computed independently; verify with an online converter)
-		{"45 N 45 E", 45, 45, 0, 3194419.1451, 3194419.1451, 4487348.4089},
-		{"Nairobi", -1.2921, 36.8219, 1795, 5105860.6371, 3822716.4445, -142901.6315},
-		{"Sydney", -33.8688, 151.2093, 58, -4646093.4773, 2553229.5358, -3534404.7109},
+		{"45 N 45 E", 45, 45, 0, 3194419.1451, 3194419.1451, 4487348.4089, wgs84},
+		{"Nairobi", -1.2921, 36.8219, 1795, 5105860.6371, 3822716.4445, -142901.6315, wgs84},
+		{"Sydney", -33.8688, 151.2093, 58, -4646093.4773, 2553229.5358, -3534404.7109, wgs84},
+
+		// Clarke 1880 (RGS): catches ToECEF ignoring the ellipsoid argument
+		{"Clarke equator prime meridian", 0, 0, 0, 6378249.145, 0, 0, clarke},                        // X = a
+		{"Clarke north pole", 90, 0, 0, 0, 0, 6356514.8695, clarke},                                  // Z = b
+		{"Clarke Nairobi", -1.2921, 36.8219, 1795, 5105950.5284, 3822783.7454, -142888.4514, clarke}, // pyproj
+		{"Clarke Mombasa", -4.0435, 39.6682, 50, 4897582.6109, 4061461.7431, -446705.8973, clarke},   // pyproj
 	}
 
 	const tolerance = 1e-3 // 1 mm: expected values are rounded to 0.1 mm
-	ell := WGS84()
-
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			got, err := ToECEF(GeodeticCoord{LatitudeDeg: tc.lat, LongitudeDeg: tc.lon, HeightM: tc.h}, ell)
+			got, err := ToECEF(GeodeticCoord{LatitudeDeg: tc.lat, LongitudeDeg: tc.lon, HeightM: tc.h}, tc.ell)
 			if err != nil {
 				t.Fatalf("unexpected error: %v", err)
 			}
@@ -190,35 +197,43 @@ func TestToGeodetic(t *testing.T) {
 // needed, so it can cover awkward points (near the poles, the date line,
 // below the ellipsoid) that the fixed-value tests don't.
 func TestRoundTrip(t *testing.T) {
+	wgs84 := WGS84()
+	clarke := Clarke1880RGS()
 	testCases := []struct {
 		name string
 		lat  float64
 		lon  float64
 		h    float64
+		ell  Ellipsoid
 	}{
-		{"origin", 0, 0, 0},
-		{"Nairobi", -1.2921, 36.8219, 1795},
-		{"Sydney", -33.8688, 151.2093, 58},
-		{"south west", -45, -120, 500},
-		{"near north pole", 89.9999, 10, 0},
-		{"near south pole", -89.9999, -10, 0},
-		{"near date line east", 10, 179.9999, 0},
-		{"near date line west", 10, -179.9999, 0},
-		{"below ellipsoid", 31.5, 35.5, -430}, // Dead Sea shore
-		{"aircraft altitude", 51.5, -0.1, 10000},
-		{"satellite altitude", 20, 60, 20200000}, // GPS orbit
+		{"origin", 0, 0, 0, wgs84},
+		{"Nairobi", -1.2921, 36.8219, 1795, wgs84},
+		{"Sydney", -33.8688, 151.2093, 58, wgs84},
+		{"south west", -45, -120, 500, wgs84},
+		{"near north pole", 89.9999, 10, 0, wgs84},
+		{"near south pole", -89.9999, -10, 0, wgs84},
+		{"near date line east", 10, 179.9999, 0, wgs84},
+		{"near date line west", 10, -179.9999, 0, wgs84},
+		{"below ellipsoid", 31.5, 35.5, -430, wgs84}, // Dead Sea shore
+		{"aircraft altitude", 51.5, -0.1, 10000, wgs84},
+		{"satellite altitude", 20, 60, 20200000, wgs84}, // GPS orbit
+		// Clarke 1880 (RGS): proves the conversions work on any ellipsoid
+		{"Clarke origin", 0, 0, 0, clarke},
+		{"Clarke Nairobi", -1.2921, 36.8219, 1795, clarke},
+		{"Clarke Mombasa", -4.0435, 39.6682, 50, clarke},
+		{"Clarke near north pole", 89.9999, 10, 0, clarke},
+		{"Clarke below ellipsoid", 31.5, 35.5, -430, clarke},
 	}
-	ell := WGS84()
 	const angleTol = 1e-8
 	const heightTol = 1e-3
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
 			start := GeodeticCoord{LatitudeDeg: tc.lat, LongitudeDeg: tc.lon, HeightM: tc.h}
-			ecef, err := ToECEF(start, ell)
+			ecef, err := ToECEF(start, tc.ell)
 			if err != nil {
 				t.Fatalf("ToECEF: unexpected error: %v", err)
 			}
-			got, err := ToGeodetic(ecef, ell)
+			got, err := ToGeodetic(ecef, tc.ell)
 			if err != nil {
 				t.Fatalf("ToGeodetic: unexpected error: %v", err)
 			}

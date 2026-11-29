@@ -99,3 +99,68 @@ func TestNewEllipsoidValidation(t *testing.T) {
 		})
 	}
 }
+
+func TestClarke1880RGSDerivedParameters(t *testing.T) {
+	// Expected values from Python (a = 6378249.145, f = 1/293.465);
+	// b matches pyproj CRS("EPSG:4210").ellipsoid.semi_minor_metre.
+	ell := Clarke1880RGS()
+	testCases := []struct {
+		name      string
+		got       float64
+		want      float64
+		tolerance float64
+	}{
+		{
+			name:      "semi-minor axis b",
+			got:       ell.SemiMinorAxis(),
+			want:      6356514.8695497755,
+			tolerance: 1e-6,
+		},
+		{
+			name:      "eccentricity squared e²",
+			got:       ell.EccentricitySquared(),
+			want:      0.006803511282849064,
+			tolerance: 1e-14,
+		},
+		{
+			name:      "eccentricity e",
+			got:       ell.Eccentricity(),
+			want:      0.08248340004418504,
+			tolerance: 1e-13,
+		},
+		{
+			name:      "prime vertical radius (equator)",
+			got:       ell.PrimeVerticalRadius(0),
+			want:      6378249.145,
+			tolerance: 1e-6,
+		},
+		{
+			name:      "prime vertical radius (45 deg)",
+			got:       ell.PrimeVerticalRadius(math.Pi / 4),
+			want:      6389125.524474343,
+			tolerance: 1e-6,
+		},
+		{
+			name:      "prime vertical radius (pole)",
+			got:       ell.PrimeVerticalRadius(math.Pi / 2),
+			want:      6400057.734557725,
+			tolerance: 1e-6,
+		},
+		{
+			name:      "flattening (sanity check)",
+			got:       ell.Flattening,
+			want:      0.003407561378699334,
+			tolerance: 1e-16,
+		},
+	}
+
+	// check if got is close enough to want, within the specified tolerance
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			if math.Abs(tc.got-tc.want) > tc.tolerance {
+				t.Errorf("%s: got %v, want %v (tolerance %v)", tc.name, tc.got, tc.want, tc.tolerance)
+			}
+		})
+	}
+
+}

@@ -35,6 +35,16 @@ func WGS84() Ellipsoid {
 	}
 }
 
+// Clarke1880RGS returns the Clarke 1880 (RGS) ellipsoid (EPSG:7012), the
+// ellipsoid of the Arc 1960 datum used in Kenya, Tanzania and Uganda. Not to
+// be confused with Clarke 1880 (Arc), EPSG:7013, which has 1/f = 293.4663077.
+func Clarke1880RGS() Ellipsoid {
+	return Ellipsoid{
+		SemiMajorAxis: 6378249.145,
+		Flattening:    1 / 293.465,
+	}
+}
+
 // SemiMinorAxis returns the semi-minor axis (b) of the ellipsoid in metres.
 func (e Ellipsoid) SemiMinorAxis() float64 {
 	return e.SemiMajorAxis * (1 - e.Flattening)

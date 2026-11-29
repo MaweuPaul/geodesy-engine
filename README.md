@@ -14,7 +14,7 @@ Geodesy is the foundation of geomatics: every survey, map and GIS layer depends 
 - **Map projections**: Transverse Mercator / UTM
 - **Geodetic computations** (later): geodesic distance and bearing, ellipsoidal area, geoid heights
 
-> Status: stage 1 done. Geodetic ↔ ECEF on WGS84 works in both directions, tested to 1 mm. Stage 2 (Clarke 1880) is next.
+> Status: stages 1 and 2 done. Geodetic ↔ ECEF works in both directions on any ellipsoid (tested on WGS84 and Clarke 1880), to 1 mm. Stage 3 (7-parameter Helmert) is next.
 
 ## Stage 1 design: geodetic ↔ ECEF
 
@@ -44,6 +44,7 @@ GPS positions come as geodetic coordinates (latitude, longitude, ellipsoidal hei
 
 - `Ellipsoid{SemiMajorAxis, Flattening}`: `a` in metres, `f` dimensionless (not `1/f`)
 - `WGS84() Ellipsoid`: WGS 84 parameters (NGA TR8350.2)
+- `Clarke1880RGS() Ellipsoid`: Clarke 1880 (RGS), EPSG:7012, `a` = 6378249.145 m, `1/f` = 293.465; the ellipsoid of the Arc 1960 datum (Kenya, Tanzania, Uganda). Not Clarke 1880 (Arc), EPSG:7013
 - `NewEllipsoid(a, f float64) (Ellipsoid, error)`: builds and validates an ellipsoid
 - `ValidateEllipsoid(e Ellipsoid) error`: `a` finite and positive, `f` finite and in (0, 1)
 - `(e Ellipsoid) SemiMinorAxis() float64`: `b = a(1 − f)`
@@ -89,7 +90,7 @@ GPS positions come as geodetic coordinates (latitude, longitude, ellipsoidal hei
 ## Stages
 
 - [x] 1. Geodetic ↔ ECEF on WGS84
-- [ ] 2. Clarke 1880 ellipsoid
+- [x] 2. Clarke 1880 ellipsoid
 - [ ] 3. 7-parameter Helmert transformation
 - [ ] 4. Arc 1960 → WGS84
 - [ ] 5. Transverse Mercator / UTM
@@ -113,11 +114,13 @@ go test -count=1 -v ./...
 | Test | Checks |
 |---|---|
 | `TestWGS84DerivedParameters` | `b`, `e²`, `e`, `f`, and `N` at the equator, 45° and the pole for WGS84 |
+| `TestClarke1880RGSDerivedParameters` | the same values for Clarke 1880 (RGS); `b` matches pyproj (EPSG:4210) |
 | `TestNewEllipsoidValidation` | rejects zero, negative, NaN and infinite `a`; `f` of 0, NaN, or inverse flattening by mistake |
 | `TestToECEFValidation` | rejects out-of-range and NaN lat/lon, non-finite height, and an invalid ellipsoid |
-| `TestToECEF` | equator (4 longitudes), both poles, a height offset, 45°/45°, Nairobi and Sydney, to 1 mm |
+| `TestToECEF` | WGS84: equator (4 longitudes), both poles, a height offset, 45°/45°, Nairobi and Sydney; Clarke 1880: equator (X = a), north pole (Z = b), Nairobi and Mombasa; to 1 mm |
 | `TestToGeodeticValidation` | rejects NaN and infinite X, Y, Z, the Earth's centre, and an invalid ellipsoid |
-| `TestToGeodetic` | the same points as `TestToECEF` in reverse, to 1e-8° and 1 mm |
+| `TestToGeodetic` | the WGS84 points of `TestToECEF` in reverse, to 1e-8° and 1 mm |
+| `TestRoundTrip` | geodetic → ECEF → geodetic returns the start, on WGS84 and Clarke 1880: near the poles and date line, below the ellipsoid, up to GPS orbit height |
 | `TestDegToRad` | cardinal, negative, fractional and multi-revolution angles |
 | `TestRadToDeg` | the same angles in reverse |
 
