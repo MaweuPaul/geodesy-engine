@@ -137,3 +137,50 @@ func TestToGeodeticValidation(t *testing.T) {
 		})
 	}
 }
+
+func TestToGeodetic(t *testing.T) {
+	testCases := []struct {
+		name       string
+		x          float64
+		y          float64
+		z          float64
+		wantedLat  float64
+		wantedLong float64
+		wantedH    float64
+	}{
+		// hand-checkable
+		{"equator prime meridian", 6378137, 0, 0, 0, 0, 0},
+		{"equator 90 E", 0, 6378137, 0, 0, 90, 0},
+		{"equator 90 W", 0, -6378137, 0, 0, -90, 0},
+		{"equator 180", -6378137, 0, 0, 0, 180, 0},
+		{"north pole", 0, 0, 6356752.314245, 90, 0, 0},
+		{"south pole", 0, 0, -6356752.314245, -90, 0, 0},
+		{"equator 1000 m up", 6379137, 0, 0, 0, 0, 1000},
+
+		// general points
+		{"45 N 45 E", 3194419.1451, 3194419.1451, 4487348.4089, 45, 45, 0},
+		{"Nairobi", 5105860.6371, 3822716.4445, -142901.6315, -1.2921, 36.8219, 1795},
+		{"Sydney", -4646093.4773, 2553229.5358, -3534404.7109, -33.8688, 151.2093, 58},
+	}
+	ell := WGS84()
+	const angleTol = 1e-8
+	const heightTol = 1e-3
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := ToGeodetic(ECEFCoord{X: tc.x, Y: tc.y, Z: tc.z}, ell)
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if !almostEqual(got.LatitudeDeg, tc.wantedLat, angleTol) ||
+				!almostEqual(got.LongitudeDeg, tc.wantedLong, angleTol) ||
+				!almostEqual(got.HeightM, tc.wantedH, heightTol) {
+				t.Errorf("ToGeodetic(%.4f, %.4f, %.4f) = (%.10f, %.10f, %.4f), want (%.10f, %.10f, %.4f) within tolerances %g deg, %g m",
+					tc.x, tc.y, tc.z,
+					got.LatitudeDeg, got.LongitudeDeg, got.HeightM,
+					tc.wantedLat, tc.wantedLong, tc.wantedH,
+					angleTol, heightTol)
+			}
+		})
+
+	}
+}

@@ -82,7 +82,44 @@ func ToGeodetic(coord ECEFCoord, ell Ellipsoid) (GeodeticCoord, error) {
 	if err := ValidateECEFCoord(coord); err != nil {
 		return GeodeticCoord{}, err
 	}
-	return GeodeticCoord{}, nil
+	longitude := radToDeg(math.Atan2(coord.Y, coord.X))
+	var latitude, heightM float64
+
+	// Distance from the polar axis.
+	p := math.Hypot(coord.X, coord.Y)
+	b := ell.SemiMinorAxis()
+
+	if p == 0 {
+		if coord.Z > 0 {
+			latitude = 90
+		} else {
+			latitude = -90
+		}
+		heightM = math.Abs(coord.Z) - b
+		return GeodeticCoord{LatitudeDeg: latitude, LongitudeDeg: longitude, HeightM: heightM}, nil
+	}
+
+	e2 := ell.EccentricitySquared()
+
+	// First guess: treat the Earth as a sphere.
+	latRad := math.Atan2(coord.Z, p)
+
+	// Improve the guess until it stops changing (usually 3-5 passes).
+	for i := 0; i < 10; i++ {
+		n := ell.PrimeVerticalRadius(latRad)
+		newLat := math.Atan2(coord.Z+e2*n*math.Sin(latRad), p)
+		if math.Abs(newLat-latRad) < 1e-12 {
+			latRad = newLat
+			break
+		}
+		latRad = newLat
+	}
+
+	n := ell.PrimeVerticalRadius(latRad)
+	latitude = radToDeg(latRad)
+	heightM = p/math.Cos(latRad) - n
+
+	return GeodeticCoord{LatitudeDeg: latitude, LongitudeDeg: longitude, HeightM: heightM}, nil
 }
 
 // ValidateECEFCoord reports an error if X, Y or Z is NaN or infinite, or if

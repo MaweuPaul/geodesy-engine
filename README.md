@@ -14,13 +14,13 @@ Geodesy is the foundation of geomatics: every survey, map and GIS layer depends 
 - **Map projections**: Transverse Mercator / UTM
 - **Geodetic computations** (later): geodesic distance and bearing, ellipsoidal area, geoid heights
 
-> Status: stage 1 in progress (geodetic → ECEF on WGS84). Geodetic → ECEF is done and tested to 1 mm; ECEF → geodetic is next.
+> Status: stage 1 done. Geodetic ↔ ECEF on WGS84 works in both directions, tested to 1 mm. Stage 2 (Clarke 1880) is next.
 
-## Stage 1 design: geodetic → ECEF
+## Stage 1 design: geodetic ↔ ECEF
 
 ### Problem
 
-GPS positions come as geodetic coordinates (latitude, longitude, ellipsoidal height), which are angles on a curved surface. Distances, datum shifts (Helmert) and satellite geometry need straight-line Cartesian coordinates instead: Earth-Centred, Earth-Fixed (ECEF) X, Y, Z in metres. This stage converts geodetic coordinates to ECEF on a given ellipsoid.
+GPS positions come as geodetic coordinates (latitude, longitude, ellipsoidal height), which are angles on a curved surface. Distances, datum shifts (Helmert) and satellite geometry need straight-line Cartesian coordinates instead: Earth-Centred, Earth-Fixed (ECEF) X, Y, Z in metres. This stage converts geodetic coordinates to ECEF on a given ellipsoid, and back again.
 
 ### First idea
 
@@ -60,10 +60,18 @@ GPS positions come as geodetic coordinates (latitude, longitude, ellipsoidal hei
   - `X = (N + h)·cosφ·cosλ`
   - `Y = (N + h)·cosφ·sinλ`
   - `Z = (N(1 − e²) + h)·sinφ`
+- `ValidateECEFCoord(coord ECEFCoord) error`: X, Y and Z finite; rejects the Earth's centre, where latitude and longitude are undefined
+- `ToGeodetic(coord ECEFCoord, ell Ellipsoid) (GeodeticCoord, error)`: validates the ellipsoid and the coordinate, then computes
+  - `λ = atan2(Y, X)`
+  - `p = √(X² + Y²)`, the distance from the polar axis
+  - at the poles (`p = 0`): `φ = ±90°`, `h = |Z| − b`
+  - otherwise, iterate from `φ₀ = atan2(Z, p)`: `φ = atan2(Z + e²·N·sinφ, p)` until the change is below 1e-12 rad (at most 10 passes)
+  - `h = p / cosφ − N`
 
 **Angles** ([angles.go](angles.go))
 
 - `degToRad(degrees float64) float64`: unexported helper
+- `radToDeg(radians float64) float64`: unexported helper
 
 ### Invariants
 
@@ -80,7 +88,7 @@ GPS positions come as geodetic coordinates (latitude, longitude, ellipsoidal hei
 
 ## Stages
 
-- [ ] 1. Geodetic ↔ ECEF on WGS84
+- [x] 1. Geodetic ↔ ECEF on WGS84
 - [ ] 2. Clarke 1880 ellipsoid
 - [ ] 3. 7-parameter Helmert transformation
 - [ ] 4. Arc 1960 → WGS84
@@ -96,7 +104,7 @@ GPS positions come as geodetic coordinates (latitude, longitude, ellipsoidal hei
 
 ## Testing
 
-Expected values come from pyproj (EPSG:4326 → EPSG:4978) and from points that can be worked out by hand (for example, lat 0 / lon 0 gives X = a; the north pole gives Z = b). Coordinates are compared with a tolerance of 1 mm.
+Expected values come from pyproj (EPSG:4326 → EPSG:4978) and from points that can be worked out by hand (for example, lat 0 / lon 0 gives X = a; the north pole gives Z = b). Coordinates are compared with a tolerance of 1 mm; angles with 1e-8° (about 1.1 mm on the ground).
 
 ```
 go test -count=1 -v ./...
@@ -108,7 +116,10 @@ go test -count=1 -v ./...
 | `TestNewEllipsoidValidation` | rejects zero, negative, NaN and infinite `a`; `f` of 0, NaN, or inverse flattening by mistake |
 | `TestToECEFValidation` | rejects out-of-range and NaN lat/lon, non-finite height, and an invalid ellipsoid |
 | `TestToECEF` | equator (4 longitudes), both poles, a height offset, 45°/45°, Nairobi and Sydney, to 1 mm |
+| `TestToGeodeticValidation` | rejects NaN and infinite X, Y, Z, the Earth's centre, and an invalid ellipsoid |
+| `TestToGeodetic` | the same points as `TestToECEF` in reverse, to 1e-8° and 1 mm |
 | `TestDegToRad` | cardinal, negative, fractional and multi-revolution angles |
+| `TestRadToDeg` | the same angles in reverse |
 
 ## What I learned
 
