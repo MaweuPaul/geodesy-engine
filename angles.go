@@ -11,3 +11,8 @@ func degToRad(degrees float64) float64 {
 func radToDeg(radians float64) float64 {
 	return radians * 180 / math.Pi
 }
+
+// secToRad converts an angle from arc-seconds to radians.
+func secToRad(seconds float64) float64 {
+	return seconds * math.Pi / (180 * 3600)
+}

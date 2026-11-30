@@ -75,13 +75,40 @@ func TestRadToDeg(t *testing.T) {
 		{name: "fractional pi/8 radians", radians: math.Pi / 8, expected: 22.5},
 		{name: "decimal 0.2 radians", radians: 0.2, expected: 11.459155902616466}, // from Python math.degrees(0.2)
 	}
-
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			actual := radToDeg(tc.radians)
 			if math.Abs(actual-tc.expected) > epsilon {
 				t.Errorf("radToDeg(%v) = %v; want %v (diff > %v)",
 					tc.radians, actual, tc.expected, epsilon)
+			}
+		})
+	}
+}
+
+func TestSecToRad(t *testing.T) {
+	const epsilon = 1e-15
+	testCases := []struct {
+		name     string
+		seconds  float64
+		expected float64
+	}{
+		{name: "zero arc-seconds", seconds: 0, expected: 0},
+		{name: "1 arc-second", seconds: 1, expected: 4.84813681109536e-06},
+		{name: "negative 1 arc-second", seconds: -1, expected: -4.84813681109536e-06},
+		{name: "1 arc-minute", seconds: 60, expected: 0.0002908882086657216},
+		{name: "1 degree", seconds: 3600, expected: math.Pi / 180},
+		{name: "EPSG rz 0.554 arc-seconds", seconds: 0.554, expected: 2.6858677933468294e-06},
+		{name: "milli-arc-second", seconds: 0.001, expected: 4.84813681109536e-09},
+		{name: "half circle", seconds: 648000, expected: math.Pi},
+		{name: "full circle", seconds: 1296000, expected: 2 * math.Pi},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			actual := secToRad(tc.seconds)
+			if math.Abs(actual-tc.expected) > epsilon {
+				t.Errorf("secToRad(%v) = %v; want %v (diff > %v)",
+					tc.seconds, actual, tc.expected, epsilon)
 			}
 		})
 	}

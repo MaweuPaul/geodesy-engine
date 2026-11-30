@@ -14,7 +14,7 @@ Geodesy is the foundation of geomatics: every survey, map and GIS layer depends 
 - **Map projections**: Transverse Mercator / UTM
 - **Geodetic computations** (later): geodesic distance and bearing, ellipsoidal area, geoid heights
 
-> Status: stages 1 and 2 done. Geodetic ↔ ECEF works in both directions on any ellipsoid (tested on WGS84 and Clarke 1880), to 1 mm. Stage 3 (7-parameter Helmert) is next.
+> Status: stages 1–3 done. Geodetic ↔ ECEF works in both directions on any ellipsoid (tested on WGS84 and Clarke 1880), to 1 mm, and the 7-parameter Helmert transformation reproduces the EPSG worked example. Stage 4 (Arc 1960 → WGS84) is next.
 
 ## Stage 1 design: geodetic ↔ ECEF
 
@@ -69,10 +69,21 @@ GPS positions come as geodetic coordinates (latitude, longitude, ellipsoidal hei
   - otherwise, iterate from `φ₀ = atan2(Z, p)`: `φ = atan2(Z + e²·N·sinφ, p)` until the change is below 1e-12 rad (at most 10 passes)
   - `h = p / cosφ − N`
 
+**Helmert transformation** ([helmert.go](helmert.go))
+
+- `HelmertParams{TxM, TyM, TzM, RxSec, RySec, RzSec, ScalePPM}`: translations in metres, rotations in arc-seconds, scale in parts per million, in the units parameters are published in. Position Vector convention (EPSG method 1033); Coordinate Frame parameters (EPSG method 1032) need their rotation signs flipped
+- `ValidateHelmertParams(p HelmertParams) error`: all seven parameters finite
+- `ApplyHelmert(coord ECEFCoord, p HelmertParams) (ECEFCoord, error)`: checks the coordinate is finite (the Earth's centre is allowed) and validates the parameters, then, with rotations in radians and `m = 1 + s·10⁻⁶`, computes
+  - `X' = tX + m·( X − rZ·Y + rY·Z)`
+  - `Y' = tY + m·( rZ·X + Y − rX·Z)`
+  - `Z' = tZ + m·(−rY·X + rX·Y + Z)`
+- `checkFinite(name string, v float64) error`: unexported helper; NaN or ±Inf gives an error naming the value
+
 **Angles** ([angles.go](angles.go))
 
 - `degToRad(degrees float64) float64`: unexported helper
 - `radToDeg(radians float64) float64`: unexported helper
+- `secToRad(seconds float64) float64`: unexported helper, arc-seconds to radians (`π / (180·3600)`)
 
 ### Invariants
 
@@ -91,7 +102,7 @@ GPS positions come as geodetic coordinates (latitude, longitude, ellipsoidal hei
 
 - [x] 1. Geodetic ↔ ECEF on WGS84
 - [x] 2. Clarke 1880 ellipsoid
-- [ ] 3. 7-parameter Helmert transformation
+- [x] 3. 7-parameter Helmert transformation
 - [ ] 4. Arc 1960 → WGS84
 - [ ] 5. Transverse Mercator / UTM
 - [ ] 6. HTTP service + benchmark against pyproj
@@ -123,6 +134,9 @@ go test -count=1 -v ./...
 | `TestRoundTrip` | geodetic → ECEF → geodetic returns the start, on WGS84 and Clarke 1880: near the poles and date line, below the ellipsoid, up to GPS orbit height |
 | `TestDegToRad` | cardinal, negative, fractional and multi-revolution angles |
 | `TestRadToDeg` | the same angles in reverse |
+| `TestSecToRad` | 0, ±1″, 1′, 1°, the EPSG 0.554″, a milli-arc-second, half and full circle, to 1e-15 rad |
+| `TestApplyHelmert` | identity, translation, scale and each rotation alone (hand-checked), and the EPSG Guidance Note 7-2 WGS 72 → WGS 84 example (published to 1 cm) |
+| `TestApplyHelmertValidation` | accepts zero, negative and EPSG parameters and the Earth's centre; rejects NaN and infinite coordinates and each NaN or infinite parameter |
 
 ## What I learned
 
