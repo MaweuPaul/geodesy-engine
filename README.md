@@ -123,20 +123,3 @@ Expected values never come from the code being tested. They come from pyproj, th
 | `TestApplyHelmert` | each parameter on its own (checked by hand), plus the EPSG Guidance Note 7-2 WGS 72 → WGS 84 example |
 | `TestApplyHelmertValidation` | accepts zero, negative and real parameters; rejects NaN or infinite coordinates and parameters |
 | `TestDegToRad`, `TestRadToDeg`, `TestSecToRad` | angle conversions, including a milli-arc-second at 1e-15 rad |
-
-## What I learned
-
-<!-- Fill in at the end of each stage. -->
-
-## Limits
-
-<!-- Fill in honestly: accuracy, what it doesn't handle. -->
-
-<!--
-Design notes for each stage (fill in as you go):
-- First idea: how you plan to solve it, in one statement
-- Information needed: what do you need to know about the Earth?
-- Generalised: where does "WGS84" become something broader?
-- Invariants: things that must always be true (each one becomes a test)
-- Out of scope (for now)
--->
