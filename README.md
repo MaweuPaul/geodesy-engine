@@ -10,17 +10,17 @@ Every survey, map and GIS layer rests on two questions: what shape is the Earth,
 
 - **Reference ellipsoids**: WGS84 and Clarke 1880 so far
 - **Coordinate conversions**: latitude/longitude/height ↔ Earth-Centred, Earth-Fixed (ECEF) X, Y, Z
-- **Datum transformations**: the 7-parameter Helmert transformation, and next, Arc 1960 → WGS84 for Kenya
+- **Datum transformations**: the 7-parameter Helmert transformation, and Arc 1960 → WGS84 for Kenya
 - **Map projections**: Transverse Mercator / UTM (coming)
 
 ## Where it's at
 
-Stages 1–3 are done. You can convert between geodetic and ECEF coordinates in both directions on any ellipsoid, and the Helmert transformation reproduces the official EPSG worked example. Next up is stage 4, which chains all of that together to turn Kenyan Arc 1960 coordinates into GPS (WGS84) coordinates.
+Stages 1–4 are done. You can convert between geodetic and ECEF coordinates in both directions on any ellipsoid, the Helmert transformation reproduces the official EPSG worked example, and Kenyan Arc 1960 coordinates convert to GPS (WGS84) coordinates matching pyproj to the millimetre. Next up is stage 5, map projections.
 
 - [x] 1. Geodetic ↔ ECEF on WGS84
 - [x] 2. Clarke 1880 ellipsoid
 - [x] 3. 7-parameter Helmert transformation
-- [ ] 4. Arc 1960 → WGS84
+- [x] 4. Arc 1960 → WGS84
 - [ ] 5. Transverse Mercator / UTM
 - [ ] 6. HTTP service + benchmark against pyproj
 
@@ -98,6 +98,22 @@ This is the **Position Vector** convention (EPSG method 1033). Watch out: some p
 
 The rotations are tiny for a reason: one arc-second of rotation moves a point on the surface by about 31 m.
 
+### Changing datum ([datum.go](datum.go))
+
+A datum is an ellipsoid plus where it sits. Arc 1960, the old Kenyan datum, is the Clarke 1880 (RGS) ellipsoid shifted about 300 m from where WGS84 puts the Earth's centre. You can't shift latitude and longitude directly, because the two datums use different ellipsoids. So `TransformDatum` goes the long way round:
+
+```
+lat/lon/h on Clarke 1880  →  ECEF  →  Helmert shift  →  ECEF  →  lat/lon/h on WGS84
+```
+
+```go
+wgs, err := geodesy.TransformDatum(arc, geodesy.Clarke1880RGS(), geodesy.Arc1960ToWGS84Kenya(), geodesy.WGS84())
+```
+
+`Arc1960ToWGS84Kenya()` returns the EPSG:1284 parameters for Kenya: a shift of −157, −2, −299 m with no rotation or scale. EPSG publishes several Arc 1960 sets; this is the Kenya-only one, accurate to about 6 m. (The Kenya + Tanzania mean, EPSG:1122, is only good to about 35 m.) Note the two different accuracies: the maths matches pyproj to the millimetre, but the published parameters themselves are only good to a few metres.
+
+In Nairobi the shift moves a point about 290 m south, 90 m east and 8 m down. The same shift raises heights in Mombasa but lowers them by 30 m in northern Kenya, because a fixed X, Y, Z shift points in a different direction relative to "up" at each place.
+
 ### Angles ([angles.go](angles.go))
 
 Small unexported helpers: `degToRad`, `radToDeg`, and `secToRad` for arc-seconds.
@@ -122,4 +138,6 @@ Expected values never come from the code being tested. They come from pyproj, th
 | `TestRoundTrip` | geodetic → ECEF → geodetic gives back the start, on both ellipsoids: near the poles and the date line, below the ellipsoid, up to GPS orbit height |
 | `TestApplyHelmert` | each parameter on its own (checked by hand), plus the EPSG Guidance Note 7-2 WGS 72 → WGS 84 example |
 | `TestApplyHelmertValidation` | accepts zero, negative and real parameters; rejects NaN or infinite coordinates and parameters |
+| `TestTransformDatum` | identity on both ellipsoids, then Arc 1960 → WGS84 at Nairobi, Mombasa, Lodwar and Moyale against pyproj (with the ellipsoid spelled out, since PROJ's `clrk80` is a different Clarke variant) |
+| `TestTransformDatumValidation` | an error from each step of the chain reaches the caller |
 | `TestDegToRad`, `TestRadToDeg`, `TestSecToRad` | angle conversions, including a milli-arc-second at 1e-15 rad |
