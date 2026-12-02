@@ -53,3 +53,105 @@ func TestUTMZone(t *testing.T) {
 		})
 	}
 }
+
+// TestToUTM checks the forward projection. Expected values come from a pyproj
+// pipeline: +proj=utm +zone=<z> [+south] +ellps=WGS84 (Krüger series).
+// Height plays no part in a map projection, so it is left at 0.
+func TestToUTM(t *testing.T) {
+	const tol = 1e-3 // metres
+
+	wgs84 := WGS84()
+
+	testCases := []struct {
+		name       string
+		lat        float64
+		lon        float64
+		zone       int
+		south      bool
+		wantEastM  float64
+		wantNorthM float64
+	}{
+		// hand-checkable: on the central meridian (39 for zone 37)
+		{"equator on central meridian, north", 0, 39, 37, false, 500000, 0},
+		{"equator on central meridian, south", 0, 39, 37, true, 500000, 10000000},
+		{"central meridian, lat -1", -1, 39, 37, true, 500000, 9889469.841197625},
+
+		// zone edge: 3 degrees east of the central meridian
+		{"equator, 3 deg east of central meridian", 0, 42, 37, false, 833978.5569194616, 0},
+
+		// Kenyan towns, each in its own zone and hemisphere
+		{"Nairobi 37S", -1.2921, 36.8219, 37, true, 257634.5018263317, 9857079.966030994},
+		{"Mombasa 37S", -4.0435, 39.6682, 37, true, 574171.7589188409, 9553033.816519344},
+		{"Lodwar 36N", 3.1191, 35.5973, 36, false, 788688.1382670412, 345113.90347410855},
+		{"Moyale 37N", 3.5167, 39.0561, 37, false, 506230.84997877677, 388706.0980849608},
+
+		// stress test: 7.8 degrees outside the zone; Redfearn drifts here, Krüger does not
+		{"Nairobi forced into 36S", -1.2921, 36.8219, 36, true, 925491.8302710743, 9856863.518902332},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			coord := GeodeticCoord{LatitudeDeg: tc.lat, LongitudeDeg: tc.lon}
+			got, err := ToUTM(coord, wgs84, tc.zone, tc.south)
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if !almostEqual(got.EastingM, tc.wantEastM, tol) ||
+				!almostEqual(got.NorthingM, tc.wantNorthM, tol) {
+				t.Errorf("ToUTM(%v, %v, zone %d, south %v) = (E %.4f, N %.4f), want (E %.4f, N %.4f) within %g m",
+					tc.lat, tc.lon, tc.zone, tc.south,
+					got.EastingM, got.NorthingM, tc.wantEastM, tc.wantNorthM, tol)
+			}
+		})
+	}
+}
+
+// TestToUTMValidation checks that bad input is rejected. UTM is only defined
+// from 80 S to 84 N; the poles use a different projection (UPS).
+func TestToUTMValidation(t *testing.T) {
+	wgs84 := WGS84()
+
+	testCases := []struct {
+		name    string
+		lat     float64
+		lon     float64
+		ell     Ellipsoid
+		zone    int
+		south   bool
+		wantErr bool
+	}{
+		{"valid Nairobi", -1.2921, 36.8219, wgs84, 37, true, false},
+		{"valid zone 1", 0, -177, wgs84, 1, false, false},
+		{"valid zone 60", 0, 177, wgs84, 60, false, false},
+		{"valid 84 N limit", 84, 39, wgs84, 37, false, false},
+		{"valid 80 S limit", -80, 39, wgs84, 37, true, false},
+
+		// latitude outside the UTM range
+		{"latitude above 84 N", 84.0001, 39, wgs84, 37, false, true},
+		{"latitude below 80 S", -80.0001, 39, wgs84, 37, true, true},
+
+		// bad coordinate (should come from ValidateGeodeticCoord)
+		{"NaN latitude", math.NaN(), 39, wgs84, 37, false, true},
+		{"longitude out of range", 0, 181, wgs84, 37, false, true},
+
+		// bad zone
+		{"zone 0", 0, 39, wgs84, 0, false, true},
+		{"zone 61", 0, 39, wgs84, 61, false, true},
+		{"negative zone", 0, 39, wgs84, -37, false, true},
+
+		// bad ellipsoid
+		{"zero ellipsoid", 0, 39, Ellipsoid{}, 37, false, true},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			coord := GeodeticCoord{LatitudeDeg: tc.lat, LongitudeDeg: tc.lon}
+			_, err := ToUTM(coord, tc.ell, tc.zone, tc.south)
+			gotErr := err != nil
+			if gotErr != tc.wantErr {
+				t.Errorf("ToUTM(%v, %v, zone %d, south %v): err = %v, wantErr = %v",
+					tc.lat, tc.lon, tc.zone, tc.south, err, tc.wantErr)
+			}
+		})
+	}
+}
