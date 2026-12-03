@@ -130,6 +130,15 @@ Surveys, CAD drawings and cadastral plans work on a flat grid in metres, not in 
 
 The Krüger series stays accurate far outside the zone: Nairobi projected into zone 36, 7.8° from its central meridian, still matches pyproj to the millimetre. The older Redfearn formulas start to drift out there. UTM is only defined from 80°S to 84°N, so `ToUTM` rejects anything closer to the poles; those use a different projection (UPS).
 
+The series constants depend only on the ellipsoid, so for many points, build a projection once and reuse it:
+
+```go
+p, err := geodesy.NewUTMProjection(geodesy.WGS84())
+utm, err := p.Project(coord, 37, true)
+```
+
+`ToUTM` does exactly this, but builds a new projection on every call. The HTTP server builds one WGS84 projection at start-up and shares it across requests.
+
 ### Angles ([angles.go](angles.go))
 
 Small unexported helpers: `degToRad`, `radToDeg`, and `secToRad` for arc-seconds.
@@ -180,7 +189,8 @@ Time per point, on a laptop (Intel i5-8350U, 64-bit Go 1.27, pyproj 3.8 / PROJ 9
 | `ToECEF` | ~240 ns | 1550 ns | 165 ns |
 | `ToGeodetic` | ~1200 ns | 2490 ns | 255 ns |
 | `TransformDatum` | ~1100 ns | 2570 ns | 424 ns |
-| `ToUTM` | ~710 ns | 1540 ns | 267 ns |
+| `ToUTM` | ~630 ns | 1540 ns | 267 ns |
+| `UTMProjection.Project` | ~590 ns | | |
 
 None of the Go functions allocate memory. A full HTTP request takes about 10 µs, of which the maths is 2–10%: almost all of it is JSON and request handling.
 
@@ -189,9 +199,9 @@ What the numbers say:
 - **One point at a time, Go is 2–6× faster.** Each pyproj call crosses from Python into C and back, which costs about 1.3 µs before any maths happens. Go has no boundary to cross, so for an API answering one point per request, Go comes out ahead.
 - **In bulk, pyproj is 1.5–5× faster.** Handing PROJ a million points at once pays that crossing cost only once, leaving PROJ's tuned C code. Two techniques explain most of the gap, and neither is about the language:
   - PROJ converts ECEF to latitude with a closed-form formula (Bowring's method) in one pass, where `ToGeodetic` loops 3–5 times.
-  - PROJ works out the UTM series coefficients once per ellipsoid, where `ToUTM` recomputes them on every call.
+  - PROJ sums the UTM series with Clenshaw's method, which replaces most of the twelve `sinh`/`cosh` calls with multiplications.
 
-Both would carry over to Go.
+Both would carry over to Go. Working out the UTM constants once per ellipsoid, as PROJ also does, turned out to be worth only about 7% (`Project` against `ToUTM`), because those twelve hyperbolic functions dominate the cost.
 
 ## Testing
 

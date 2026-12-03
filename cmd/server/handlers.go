@@ -62,6 +62,16 @@ var transforms = map[string]datumTransform{
 	"arc1960-wgs84": {geodesy.Clarke1880RGS(), geodesy.Arc1960ToWGS84Kenya(), geodesy.WGS84()},
 }
 
+// Built once at start-up and shared by every request. WGS84 is a fixed,
+// valid ellipsoid, so an error here is a programming bug, not bad input.
+var wgs84UTM = func() geodesy.UTMProjection {
+	p, err := geodesy.NewUTMProjection(geodesy.WGS84())
+	if err != nil {
+		panic(err)
+	}
+	return p
+}()
+
 func healthHandler(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	w.Write([]byte(`{"status":"ok"}`))
@@ -163,7 +173,7 @@ func utmHandler(w http.ResponseWriter, r *http.Request) {
 	}
 
 	coord := geodesy.GeodeticCoord{LatitudeDeg: req.Lat, LongitudeDeg: req.Lon}
-	out, err := geodesy.ToUTM(coord, geodesy.WGS84(), zone, south)
+	out, err := wgs84UTM.Project(coord, zone, south)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return

@@ -48,3 +48,13 @@ func BenchmarkToUTM(b *testing.B) {
 		ToUTM(benchGeodetic, ell, 37, true)
 	}
 }
+
+func BenchmarkUTMProjection(b *testing.B) {
+	p, err := NewUTMProjection(WGS84())
+	if err != nil {
+		b.Fatal(err)
+	}
+	for b.Loop() {
+		p.Project(benchGeodetic, 37, true)
+	}
+}
