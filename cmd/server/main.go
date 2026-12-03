@@ -62,6 +62,13 @@ func ecefHandler(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, ecefResponse{X: ecef.X, Y: ecef.Y, Z: ecef.Z})
 }
 
+func routes() *http.ServeMux {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /health", healthHandler)
+	mux.HandleFunc("POST /v1/ecef", ecefHandler)
+	return mux
+}
+
 func main() {
 	port := os.Getenv("PORT")
 	if port == "" {
@@ -69,12 +76,8 @@ func main() {
 	}
 	addr := ":" + port
 
-	mux := http.NewServeMux()
-	mux.HandleFunc("GET /health", healthHandler)
-	mux.HandleFunc("POST /v1/ecef", ecefHandler)
-
 	log.Printf("starting server on %s", addr)
-	if err := http.ListenAndServe(addr, mux); err != nil {
+	if err := http.ListenAndServe(addr, routes()); err != nil {
 		log.Fatal(err)
 	}
 }
