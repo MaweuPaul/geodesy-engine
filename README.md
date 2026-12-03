@@ -16,14 +16,14 @@ Every survey, map and GIS layer rests on two questions: what shape is the Earth,
 
 ## Where it's at
 
-Stages 1–4 are done, and most of 5 and 6. You can convert between geodetic and ECEF coordinates in both directions on any ellipsoid, the Helmert transformation reproduces the official EPSG worked example, Kenyan Arc 1960 coordinates convert to GPS (WGS84) matching pyproj to the millimetre, and latitude/longitude projects onto the UTM grid, also to the millimetre. All of it is available over HTTP. Still to come: UTM back to latitude/longitude, and benchmarking the API against pyproj.
+Stages 1–4 and 6 are done, and most of 5. You can convert between geodetic and ECEF coordinates in both directions on any ellipsoid, the Helmert transformation reproduces the official EPSG worked example, Kenyan Arc 1960 coordinates convert to GPS (WGS84) matching pyproj to the millimetre, and latitude/longitude projects onto the UTM grid, also to the millimetre. All of it is available over HTTP and benchmarked against pyproj. Still to come: UTM back to latitude/longitude.
 
 - [x] 1. Geodetic ↔ ECEF on WGS84
 - [x] 2. Clarke 1880 ellipsoid
 - [x] 3. 7-parameter Helmert transformation
 - [x] 4. Arc 1960 → WGS84
 - [ ] 5. Transverse Mercator / UTM: forward done, inverse to come
-- [ ] 6. HTTP service + benchmark against pyproj: service done, benchmark to come
+- [x] 6. HTTP service + benchmark against pyproj
 
 Once those six are done: geodesic distance and bearing (Vincenty), ellipsoidal area, geoid heights, and traverse adjustment (Bowditch) and COGO.
 
@@ -163,6 +163,35 @@ curl.exe -X POST http://localhost:8080/v1/utm -d '{\"lat\":-1.2921,\"lon\":36.82
 ```
 
 Bad input gets a `400` with `{"error": "..."}` explaining what was wrong, and an unknown transformation name gets a `404`. Request bodies are decoded strictly, so a misspelt key like `"latitude"` is rejected instead of being quietly read as latitude 0.
+
+## Benchmarks
+
+```
+go test -bench . -benchmem -run '^$' ./...
+python bench/pyproj_bench.py
+```
+
+The Go benchmarks time each library function and each HTTP endpoint on Nairobi. [bench/pyproj_bench.py](bench/pyproj_bench.py) times pyproj on the same conversions, with the pipelines spelled out to match the Go code, and checks it gets the same Nairobi answers.
+
+Time per point, on a laptop (Intel i5-8350U, 64-bit Go 1.27, pyproj 3.8 / PROJ 9.8). Laptop timings wander from run to run, so read these as sizes rather than exact figures:
+
+| Conversion | Go | pyproj, one call per point | pyproj, 1 million points in one call |
+|---|---|---|---|
+| `ToECEF` | ~240 ns | 1550 ns | 165 ns |
+| `ToGeodetic` | ~1200 ns | 2490 ns | 255 ns |
+| `TransformDatum` | ~1100 ns | 2570 ns | 424 ns |
+| `ToUTM` | ~710 ns | 1540 ns | 267 ns |
+
+None of the Go functions allocate memory. A full HTTP request takes about 10 µs, of which the maths is 2–10%: almost all of it is JSON and request handling.
+
+What the numbers say:
+
+- **One point at a time, Go is 2–6× faster.** Each pyproj call crosses from Python into C and back, which costs about 1.3 µs before any maths happens. Go has no boundary to cross, so for an API answering one point per request, Go comes out ahead.
+- **In bulk, pyproj is 1.5–5× faster.** Handing PROJ a million points at once pays that crossing cost only once, leaving PROJ's tuned C code. Two techniques explain most of the gap, and neither is about the language:
+  - PROJ converts ECEF to latitude with a closed-form formula (Bowring's method) in one pass, where `ToGeodetic` loops 3–5 times.
+  - PROJ works out the UTM series coefficients once per ellipsoid, where `ToUTM` recomputes them on every call.
+
+Both would carry over to Go.
 
 ## Testing
 
