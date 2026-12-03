@@ -11,18 +11,19 @@ Every survey, map and GIS layer rests on two questions: what shape is the Earth,
 - **Reference ellipsoids**: WGS84 and Clarke 1880 so far
 - **Coordinate conversions**: latitude/longitude/height ↔ Earth-Centred, Earth-Fixed (ECEF) X, Y, Z
 - **Datum transformations**: the 7-parameter Helmert transformation, and Arc 1960 → WGS84 for Kenya
-- **Map projections**: Transverse Mercator / UTM (coming)
+- **Map projections**: latitude/longitude → UTM easting and northing
+- **An HTTP API** that serves all of the above as JSON
 
 ## Where it's at
 
-Stages 1–4 are done. You can convert between geodetic and ECEF coordinates in both directions on any ellipsoid, the Helmert transformation reproduces the official EPSG worked example, and Kenyan Arc 1960 coordinates convert to GPS (WGS84) coordinates matching pyproj to the millimetre. Next up is stage 5, map projections.
+Stages 1–4 are done, and most of 5 and 6. You can convert between geodetic and ECEF coordinates in both directions on any ellipsoid, the Helmert transformation reproduces the official EPSG worked example, Kenyan Arc 1960 coordinates convert to GPS (WGS84) matching pyproj to the millimetre, and latitude/longitude projects onto the UTM grid, also to the millimetre. All of it is available over HTTP. Still to come: UTM back to latitude/longitude, and benchmarking the API against pyproj.
 
 - [x] 1. Geodetic ↔ ECEF on WGS84
 - [x] 2. Clarke 1880 ellipsoid
 - [x] 3. 7-parameter Helmert transformation
 - [x] 4. Arc 1960 → WGS84
-- [ ] 5. Transverse Mercator / UTM
-- [ ] 6. HTTP service + benchmark against pyproj
+- [ ] 5. Transverse Mercator / UTM: forward done, inverse to come
+- [ ] 6. HTTP service + benchmark against pyproj: service done, benchmark to come
 
 Once those six are done: geodesic distance and bearing (Vincenty), ellipsoidal area, geoid heights, and traverse adjustment (Bowditch) and COGO.
 
@@ -114,9 +115,54 @@ wgs, err := geodesy.TransformDatum(arc, geodesy.Clarke1880RGS(), geodesy.Arc1960
 
 In Nairobi the shift moves a point about 290 m south, 90 m east and 8 m down. The same shift raises heights in Mombasa but lowers them by 30 m in northern Kenya, because a fixed X, Y, Z shift points in a different direction relative to "up" at each place.
 
+### UTM ([utm.go](utm.go))
+
+Surveys, CAD drawings and cadastral plans work on a flat grid in metres, not in latitude and longitude. UTM (Universal Transverse Mercator) is the grid most of the world uses. It splits the Earth into 60 zones, each 6° of longitude wide, and flattens each one onto a cylinder that touches the ellipsoid along the zone's central meridian. Distortion is smallest along that line.
+
+`UTMZone(lon)` finds the zone: `floor((lon + 180) / 6) + 1`, with 180° folded into zone 60. Kenya straddles the 36° line, so it sits in zones 36 and 37, and because the equator runs through the middle, in both the north and south versions of each: 36N, 36S, 37N and 37S.
+
+`ToUTM(coord, ell, zone, south)` does the projection. The caller picks the zone rather than the function, so a project that crosses a zone edge can stay on one grid. The steps:
+
+1. swap latitude for the *conformal* latitude, so the ellipsoid can be handled like a sphere without bending angles
+2. project onto the cylinder as if the Earth were a sphere
+3. correct the result for the ellipsoid with a six-term Krüger series (Karney 2011), the same method PROJ uses
+4. scale by `k₀ = 0.9996`, add the 500 000 m false easting, and in the south add a 10 000 000 m false northing so northings stay positive
+
+The Krüger series stays accurate far outside the zone: Nairobi projected into zone 36, 7.8° from its central meridian, still matches pyproj to the millimetre. The older Redfearn formulas start to drift out there. UTM is only defined from 80°S to 84°N, so `ToUTM` rejects anything closer to the poles; those use a different projection (UPS).
+
 ### Angles ([angles.go](angles.go))
 
 Small unexported helpers: `degToRad`, `radToDeg`, and `secToRad` for arc-seconds.
+
+## HTTP API ([cmd/server](cmd/server))
+
+The library also runs as a JSON web service, using only Go's standard library:
+
+```
+go run ./cmd/server
+```
+
+It listens on port 8080, or on whatever the `PORT` environment variable says.
+
+| Endpoint | Send | Get back |
+|---|---|---|
+| `GET /health` | | `{"status":"ok"}` |
+| `POST /v1/ecef` | `{"lat","lon","h"}` | `{"x","y","z"}` |
+| `POST /v1/geodetic` | `{"x","y","z"}` | `{"lat","lon","h"}` |
+| `POST /v1/helmert` | `{"x","y","z","params":{"tx","ty","tz","rx","ry","rz","s"}}` | `{"x","y","z"}` |
+| `POST /v1/transform/arc1960-wgs84` | `{"lat","lon","h"}` (Arc 1960) | `{"lat","lon","h"}` (WGS84) |
+| `POST /v1/utm` | `{"lat","lon"}`, plus optional `"zone"` and `"south"` | `{"easting","northing","zone","south"}` |
+
+Everything is WGS84 except the transform's input. Units match the library: degrees, metres, arc-seconds and ppm. If you leave out `zone` and `south` for UTM, they're worked out from the coordinate.
+
+For example, Nairobi to UTM (in PowerShell, the inner quotes need escaping):
+
+```
+curl.exe -X POST http://localhost:8080/v1/utm -d '{\"lat\":-1.2921,\"lon\":36.8219}'
+{"easting":257634.5018263317,"northing":9857079.966030994,"zone":37,"south":true}
+```
+
+Bad input gets a `400` with `{"error": "..."}` explaining what was wrong, and an unknown transformation name gets a `404`. Request bodies are decoded strictly, so a misspelt key like `"latitude"` is rejected instead of being quietly read as latitude 0.
 
 ## Testing
 
@@ -140,4 +186,9 @@ Expected values never come from the code being tested. They come from pyproj, th
 | `TestApplyHelmertValidation` | accepts zero, negative and real parameters; rejects NaN or infinite coordinates and parameters |
 | `TestTransformDatum` | identity on both ellipsoids, then Arc 1960 → WGS84 at Nairobi, Mombasa, Lodwar and Moyale against pyproj (with the ellipsoid spelled out, since PROJ's `clrk80` is a different Clarke variant) |
 | `TestTransformDatumValidation` | an error from each step of the chain reaches the caller |
+| `TestUTMZone` | Kenyan towns, zone edges, Greenwich, ±180, and out-of-range or NaN longitudes |
+| `TestToUTM` | the central meridian, a zone edge, Nairobi, Mombasa, Lodwar and Moyale, and a point 7.8° outside its zone, against pyproj |
+| `TestToUTMValidation` | latitude outside 80°S–84°N, zones outside 1–60, bad coordinates and ellipsoids |
 | `TestDegToRad`, `TestRadToDeg`, `TestSecToRad` | angle conversions, including a milli-arc-second at 1e-15 rad |
+
+The API has its own tests in [cmd/server](cmd/server). They use `httptest`, so no real server or port is needed. Each endpoint has a handler test (correct answers, plus 400s for bad JSON, unknown keys, wrong types and invalid coordinates), and `TestRoutes` sends a request to every path through the real router to check it's registered with the right method.
