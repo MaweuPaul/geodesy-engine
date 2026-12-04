@@ -1,0 +1,6 @@
+.git
+.vscode
+bench
+*.exe
+*.md
+LICENSE

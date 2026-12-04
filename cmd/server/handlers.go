@@ -7,16 +7,35 @@ import (
 	"github.com/MaweuPaul/geodesy-engine"
 )
 
-type geodeticJSON struct {
-	Lat float64 `json:"lat"`
-	Lon float64 `json:"lon"`
-	H   float64 `json:"h"`
+// Request fields are pointers so a missing field (nil) can be told apart from
+// one sent as 0. Response types use plain values.
+
+type geodeticRequest struct {
+	Lat *float64 `json:"lat"`
+	Lon *float64 `json:"lon"`
+	H   *float64 `json:"h"` // optional: defaults to 0, on the ellipsoid
 }
 
-type ecefJSON struct {
-	X float64 `json:"x"`
-	Y float64 `json:"y"`
-	Z float64 `json:"z"`
+func (r geodeticRequest) validate() error {
+	return requireFields(field{"lat", r.Lat != nil}, field{"lon", r.Lon != nil})
+}
+
+func (r geodeticRequest) coord() geodesy.GeodeticCoord {
+	var h float64
+	if r.H != nil {
+		h = *r.H
+	}
+	return geodesy.GeodeticCoord{LatitudeDeg: *r.Lat, LongitudeDeg: *r.Lon, HeightM: h}
+}
+
+type ecefRequest struct {
+	X *float64 `json:"x"`
+	Y *float64 `json:"y"`
+	Z *float64 `json:"z"`
+}
+
+func (r ecefRequest) validate() error {
+	return requireFields(field{"x", r.X != nil}, field{"y", r.Y != nil}, field{"z", r.Z != nil})
 }
 
 type helmertParamsJSON struct {
@@ -29,20 +48,55 @@ type helmertParamsJSON struct {
 	ScalePPM float64 `json:"s"`
 }
 
+// Individual parameters may be left out (a missing one means 0), but the
+// params object itself is required.
 type helmertRequest struct {
-	X      float64           `json:"x"`
-	Y      float64           `json:"y"`
-	Z      float64           `json:"z"`
-	Params helmertParamsJSON `json:"params"`
+	X      *float64           `json:"x"`
+	Y      *float64           `json:"y"`
+	Z      *float64           `json:"z"`
+	Params *helmertParamsJSON `json:"params"`
 }
 
-// Zone and South are pointers so that "not sent" (nil) can be told apart
-// from zone 0 or south false.
+func (r helmertRequest) validate() error {
+	return requireFields(field{"x", r.X != nil}, field{"y", r.Y != nil}, field{"z", r.Z != nil},
+		field{"params", r.Params != nil})
+}
+
 type utmRequest struct {
-	Lat   float64 `json:"lat"`
-	Lon   float64 `json:"lon"`
-	Zone  *int    `json:"zone"`
-	South *bool   `json:"south"`
+	Lat   *float64 `json:"lat"`
+	Lon   *float64 `json:"lon"`
+	Zone  *int     `json:"zone"`  // optional: defaults to the natural zone
+	South *bool    `json:"south"` // optional: defaults to lat < 0
+}
+
+func (r utmRequest) validate() error {
+	return requireFields(field{"lat", r.Lat != nil}, field{"lon", r.Lon != nil})
+}
+
+// A grid coordinate means nothing without its zone and hemisphere, so all
+// four fields are required.
+type utmInverseRequest struct {
+	Easting  *float64 `json:"easting"`
+	Northing *float64 `json:"northing"`
+	Zone     *int     `json:"zone"`
+	South    *bool    `json:"south"`
+}
+
+func (r utmInverseRequest) validate() error {
+	return requireFields(field{"easting", r.Easting != nil}, field{"northing", r.Northing != nil},
+		field{"zone", r.Zone != nil}, field{"south", r.South != nil})
+}
+
+type geodeticJSON struct {
+	Lat float64 `json:"lat"`
+	Lon float64 `json:"lon"`
+	H   float64 `json:"h"`
+}
+
+type ecefJSON struct {
+	X float64 `json:"x"`
+	Y float64 `json:"y"`
+	Z float64 `json:"z"`
 }
 
 type utmResponse struct {
@@ -50,6 +104,11 @@ type utmResponse struct {
 	Northing float64 `json:"northing"`
 	Zone     int     `json:"zone"`
 	South    bool    `json:"south"`
+}
+
+type latLonJSON struct {
+	Lat float64 `json:"lat"`
+	Lon float64 `json:"lon"`
 }
 
 type datumTransform struct {
@@ -78,13 +137,12 @@ func healthHandler(w http.ResponseWriter, r *http.Request) {
 }
 
 func ecefHandler(w http.ResponseWriter, r *http.Request) {
-	var req geodeticJSON
+	var req geodeticRequest
 	if !decodeJSON(w, r, &req) {
 		return
 	}
 
-	coord := geodesy.GeodeticCoord{LatitudeDeg: req.Lat, LongitudeDeg: req.Lon, HeightM: req.H}
-	ecef, err := geodesy.ToECEF(coord, geodesy.WGS84())
+	ecef, err := geodesy.ToECEF(req.coord(), geodesy.WGS84())
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
@@ -94,12 +152,12 @@ func ecefHandler(w http.ResponseWriter, r *http.Request) {
 }
 
 func geodeticHandler(w http.ResponseWriter, r *http.Request) {
-	var req ecefJSON
+	var req ecefRequest
 	if !decodeJSON(w, r, &req) {
 		return
 	}
 
-	coord := geodesy.ECEFCoord{X: req.X, Y: req.Y, Z: req.Z}
+	coord := geodesy.ECEFCoord{X: *req.X, Y: *req.Y, Z: *req.Z}
 	geo, err := geodesy.ToGeodetic(coord, geodesy.WGS84())
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
@@ -115,9 +173,8 @@ func helmertHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	coord := geodesy.ECEFCoord{X: req.X, Y: req.Y, Z: req.Z}
-	p := geodesy.HelmertParams(req.Params)
-	out, err := geodesy.ApplyHelmert(coord, p)
+	coord := geodesy.ECEFCoord{X: *req.X, Y: *req.Y, Z: *req.Z}
+	out, err := geodesy.ApplyHelmert(coord, geodesy.HelmertParams(*req.Params))
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
@@ -134,13 +191,12 @@ func transformHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	var req geodeticJSON
+	var req geodeticRequest
 	if !decodeJSON(w, r, &req) {
 		return
 	}
 
-	coord := geodesy.GeodeticCoord{LatitudeDeg: req.Lat, LongitudeDeg: req.Lon, HeightM: req.H}
-	out, err := geodesy.TransformDatum(coord, tr.from, tr.params, tr.to)
+	out, err := geodesy.TransformDatum(req.coord(), tr.from, tr.params, tr.to)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
@@ -159,7 +215,7 @@ func utmHandler(w http.ResponseWriter, r *http.Request) {
 	if req.Zone != nil {
 		zone = *req.Zone
 	} else {
-		z, err := geodesy.UTMZone(req.Lon)
+		z, err := geodesy.UTMZone(*req.Lon)
 		if err != nil {
 			writeError(w, http.StatusBadRequest, err.Error())
 			return
@@ -167,12 +223,12 @@ func utmHandler(w http.ResponseWriter, r *http.Request) {
 		zone = z
 	}
 
-	south := req.Lat < 0
+	south := *req.Lat < 0
 	if req.South != nil {
 		south = *req.South
 	}
 
-	coord := geodesy.GeodeticCoord{LatitudeDeg: req.Lat, LongitudeDeg: req.Lon}
+	coord := geodesy.GeodeticCoord{LatitudeDeg: *req.Lat, LongitudeDeg: *req.Lon}
 	out, err := wgs84UTM.Project(coord, zone, south)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
@@ -180,4 +236,20 @@ func utmHandler(w http.ResponseWriter, r *http.Request) {
 	}
 
 	writeJSON(w, http.StatusOK, utmResponse{Easting: out.EastingM, Northing: out.NorthingM, Zone: zone, South: south})
+}
+
+func utmInverseHandler(w http.ResponseWriter, r *http.Request) {
+	var req utmInverseRequest
+	if !decodeJSON(w, r, &req) {
+		return
+	}
+
+	utm := geodesy.UTMCoord{EastingM: *req.Easting, NorthingM: *req.Northing}
+	out, err := wgs84UTM.Unproject(utm, *req.Zone, *req.South)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+
+	writeJSON(w, http.StatusOK, latLonJSON{Lat: out.LatitudeDeg, Lon: out.LongitudeDeg})
 }

@@ -37,3 +37,7 @@ func BenchmarkTransformEndpoint(b *testing.B) {
 func BenchmarkUTMEndpoint(b *testing.B) {
 	benchEndpoint(b, "/v1/utm", `{"lat":-1.2921,"lon":36.8219}`)
 }
+
+func BenchmarkUTMInverseEndpoint(b *testing.B) {
+	benchEndpoint(b, "/v1/utm/inverse", `{"easting":257634.5018263317,"northing":9857079.966030994,"zone":37,"south":true}`)
+}

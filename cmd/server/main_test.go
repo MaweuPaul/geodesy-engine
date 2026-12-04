@@ -45,7 +45,12 @@ func TestECEFHandler(t *testing.T) {
 			ecefJSON{X: 5105860.637137717, Y: 3822716.444495002, Z: -142901.6315234278}},
 		{"equator at Greenwich", `{"lat":0,"lon":0,"h":0}`, http.StatusOK,
 			ecefJSON{X: 6378137, Y: 0, Z: 0}},
+		{"height left out defaults to 0", `{"lat":0,"lon":0}`, http.StatusOK,
+			ecefJSON{X: 6378137, Y: 0, Z: 0}},
 
+		{"latitude missing", `{"lon":36.8219,"h":1795}`, http.StatusBadRequest, ecefJSON{}},
+		{"empty object", `{}`, http.StatusBadRequest, ecefJSON{}},
+		{"two objects", `{"lat":0,"lon":0}{"lat":1,"lon":1}`, http.StatusBadRequest, ecefJSON{}},
 		{"latitude out of range", `{"lat":91,"lon":0,"h":0}`, http.StatusBadRequest, ecefJSON{}},
 		{"broken JSON", `{"lat":`, http.StatusBadRequest, ecefJSON{}},
 		{"unknown key", `{"latitude":-1.2921,"lon":36.8219}`, http.StatusBadRequest, ecefJSON{}},
@@ -99,6 +104,7 @@ func TestGeodeticHandler(t *testing.T) {
 		{"capitalised key", `{"X":6378137,"y":0,"z":0}`, http.StatusOK,
 			geodeticJSON{Lat: 0, Lon: 0, H: 0}},
 
+		{"z missing", `{"x":6378137,"y":0}`, http.StatusBadRequest, geodeticJSON{}},
 		{"Earth's centre", `{"x":0,"y":0,"z":0}`, http.StatusBadRequest, geodeticJSON{}},
 		{"unknown key", `{"lat":0,"y":0,"z":0}`, http.StatusBadRequest, geodeticJSON{}},
 		{"broken JSON", `{"x":`, http.StatusBadRequest, geodeticJSON{}},
@@ -146,6 +152,8 @@ func TestHelmertHandler(t *testing.T) {
 		{"EPSG WGS 72 to WGS 84", `{"x":3657660.66,"y":255768.55,"z":5201382.11,"params":{"tz":4.5,"rz":0.554,"s":0.219}}`,
 			http.StatusOK, ecefJSON{X: 3657660.78, Y: 255778.43, Z: 5201387.75}, 0.01},
 
+		{"params missing", `{"x":3657660.66,"y":255768.55,"z":5201382.11}`, http.StatusBadRequest, ecefJSON{}, 0},
+		{"x missing", `{"y":0,"z":0,"params":{}}`, http.StatusBadRequest, ecefJSON{}, 0},
 		{"unknown param", `{"x":0,"y":0,"z":0,"params":{"scale":1}}`, http.StatusBadRequest, ecefJSON{}, 0},
 		{"broken JSON", `{"x":`, http.StatusBadRequest, ecefJSON{}, 0},
 		{"empty body", ``, http.StatusBadRequest, ecefJSON{}, 0},
@@ -250,6 +258,7 @@ func TestUTMHandler(t *testing.T) {
 		{"equator, south forced", `{"lat":0,"lon":39,"zone":37,"south":true}`, http.StatusOK,
 			utmResponse{Easting: 500000, Northing: 10000000, Zone: 37, South: true}},
 
+		{"longitude missing", `{"lat":-1.2921}`, http.StatusBadRequest, utmResponse{}},
 		{"latitude above 84", `{"lat":85,"lon":39}`, http.StatusBadRequest, utmResponse{}},
 		{"zone 61", `{"lat":0,"lon":39,"zone":61}`, http.StatusBadRequest, utmResponse{}},
 		{"longitude out of range", `{"lat":0,"lon":181}`, http.StatusBadRequest, utmResponse{}},
@@ -299,6 +308,7 @@ func TestRoutes(t *testing.T) {
 		{"helmert", http.MethodPost, "/v1/helmert", `{"x":1,"y":2,"z":3,"params":{}}`, http.StatusOK},
 		{"transform", http.MethodPost, "/v1/transform/arc1960-wgs84", `{"lat":0,"lon":37,"h":0}`, http.StatusOK},
 		{"utm", http.MethodPost, "/v1/utm", `{"lat":0,"lon":39}`, http.StatusOK},
+		{"utm inverse", http.MethodPost, "/v1/utm/inverse", `{"easting":500000,"northing":0,"zone":37,"south":false}`, http.StatusOK},
 
 		{"health wrong method", http.MethodPost, "/health", "", http.StatusMethodNotAllowed},
 		{"ecef wrong method", http.MethodGet, "/v1/ecef", "", http.StatusMethodNotAllowed},
@@ -306,6 +316,7 @@ func TestRoutes(t *testing.T) {
 		{"helmert wrong method", http.MethodGet, "/v1/helmert", "", http.StatusMethodNotAllowed},
 		{"transform wrong method", http.MethodGet, "/v1/transform/arc1960-wgs84", "", http.StatusMethodNotAllowed},
 		{"utm wrong method", http.MethodGet, "/v1/utm", "", http.StatusMethodNotAllowed},
+		{"utm inverse wrong method", http.MethodGet, "/v1/utm/inverse", "", http.StatusMethodNotAllowed},
 		{"transform without name", http.MethodPost, "/v1/transform/", `{"lat":0,"lon":0,"h":0}`, http.StatusNotFound},
 		{"unknown path", http.MethodGet, "/nope", "", http.StatusNotFound},
 		{"ecef without version", http.MethodPost, "/ecef", `{"lat":0,"lon":0,"h":0}`, http.StatusNotFound},
