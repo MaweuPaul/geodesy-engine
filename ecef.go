@@ -99,25 +99,38 @@ func ToGeodetic(coord ECEFCoord, ell Ellipsoid) (GeodeticCoord, error) {
 		return GeodeticCoord{LatitudeDeg: latitude, LongitudeDeg: longitude, HeightM: heightM}, nil
 	}
 
+	a := ell.SemiMajorAxis
 	e2 := ell.EccentricitySquared()
+	ep2 := e2 / (1 - e2) // second eccentricity squared
 
-	// First guess: treat the Earth as a sphere.
-	latRad := math.Atan2(coord.Z, p)
-
-	// Improve the guess until it stops changing (usually 3-5 passes).
-	for i := 0; i < 10; i++ {
-		n := ell.PrimeVerticalRadius(latRad)
-		newLat := math.Atan2(coord.Z+e2*n*math.Sin(latRad), p)
-		if math.Abs(newLat-latRad) < 1e-12 {
-			latRad = newLat
-			break
-		}
-		latRad = newLat
+	// Bowring (1976): from a guess of the parametric latitude beta, one
+	// closed-form step gives the geodetic latitude.
+	bowring := func(beta float64) float64 {
+		sinBeta, cosBeta := math.Sincos(beta)
+		return math.Atan2(
+			coord.Z+ep2*b*sinBeta*sinBeta*sinBeta,
+			p-e2*a*cosBeta*cosBeta*cosBeta,
+		)
 	}
 
-	n := ell.PrimeVerticalRadius(latRad)
+	// This form of the height stays accurate near the poles, where
+	// p/cos(lat) - N divides by a number close to 0.
+	height := func(lat float64) float64 {
+		sinLat, cosLat := math.Sincos(lat)
+		return p*cosLat + coord.Z*sinLat - a*math.Sqrt(1-e2*sinLat*sinLat)
+	}
+
+	// One step is within 0.1 mm up to 100 km altitude, which covers every
+	// point on or near the Earth. Farther out (satellites) the first guess is
+	// worse, so a second step, from the improved latitude, is taken.
+	latRad := bowring(math.Atan2(coord.Z*a, p*b))
+	heightM = height(latRad)
+	if math.Abs(heightM) > 100_000 {
+		sinLat, cosLat := math.Sincos(latRad)
+		latRad = bowring(math.Atan2(b*sinLat, a*cosLat))
+		heightM = height(latRad)
+	}
 	latitude = radToDeg(latRad)
-	heightM = p/math.Cos(latRad) - n
 
 	return GeodeticCoord{LatitudeDeg: latitude, LongitudeDeg: longitude, HeightM: heightM}, nil
 }

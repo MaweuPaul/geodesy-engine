@@ -248,3 +248,31 @@ func TestRoundTrip(t *testing.T) {
 		})
 	}
 }
+
+// TestToGeodeticAccuracy sweeps every latitude at heights from the ocean
+// floor to geostationary orbit, on both ellipsoids. Bowring's method takes a
+// second step above 100 km; this checks both paths stay inside 0.1 mm.
+func TestToGeodeticAccuracy(t *testing.T) {
+	const angleTol = 1e-9  // degrees, about 0.1 mm on the ground
+	const heightTol = 1e-6 // metres
+
+	for _, ell := range []Ellipsoid{WGS84(), Clarke1880RGS()} {
+		for _, h := range []float64{-11000, 0, 1795, 10000, 99000, 101000, 1e6, 2.02e7, 3.6e7} {
+			for lat := -89.99; lat <= 90; lat += 0.37 {
+				in := GeodeticCoord{LatitudeDeg: lat, LongitudeDeg: 37, HeightM: h}
+				ecef, err := ToECEF(in, ell)
+				if err != nil {
+					t.Fatal(err)
+				}
+				got, err := ToGeodetic(ecef, ell)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if !almostEqual(got.LatitudeDeg, lat, angleTol) || !almostEqual(got.HeightM, h, heightTol) {
+					t.Errorf("a=%.0f, (%v, h %v) came back as (%.12f, h %.6f)",
+						ell.SemiMajorAxis, lat, h, got.LatitudeDeg, got.HeightM)
+				}
+			}
+		}
+	}
+}

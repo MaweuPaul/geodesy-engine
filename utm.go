@@ -86,12 +86,8 @@ func (p UTMProjection) Project(coord GeodeticCoord, zone int, south bool) (UTMCo
 	etaPrime := math.Atanh(math.Sin(dLon) / math.Sqrt(1+t*t))
 
 	// ...then the series corrects it for the ellipsoid.
-	xi, eta := xiPrime, etaPrime
-	for j := 1; j <= len(p.alpha); j++ {
-		k := 2 * float64(j)
-		xi += p.alpha[j-1] * math.Sin(k*xiPrime) * math.Cosh(k*etaPrime)
-		eta += p.alpha[j-1] * math.Cos(k*xiPrime) * math.Sinh(k*etaPrime)
-	}
+	dXi, dEta := krugerSeries(p.alpha, xiPrime, etaPrime)
+	xi, eta := xiPrime+dXi, etaPrime+dEta
 
 	easting := utmFalseEastingM + p.k0A*eta
 	northing := p.k0A * xi
@@ -129,6 +125,33 @@ func krugerAlpha(n float64) [6]float64 {
 		34729*n5/80640 - 3418889*n6/1995840,
 		212378941 * n6 / 319334400,
 	}
+}
+
+// krugerSeries sums the Krüger series for coefficients c at the point
+// zeta = xi + i*eta:
+//
+//	dXi  = Σ c[j] sin(2jξ) cosh(2jη)
+//	dEta = Σ c[j] cos(2jξ) sinh(2jη)     j = 1..6
+//
+// These are the real and imaginary parts of Σ c[j] sin(2j·zeta), which
+// Clenshaw's recurrence evaluates from sin(2·zeta) and cos(2·zeta) alone, so it
+// needs one sincos, one sinh and one cosh instead of twelve hyperbolic and
+// twelve trig calls.
+func krugerSeries(c [6]float64, xi, eta float64) (dXi, dEta float64) {
+	sin2Xi, cos2Xi := math.Sincos(2 * xi)
+	sinh2Eta, cosh2Eta := math.Sinh(2*eta), math.Cosh(2*eta)
+
+	sin2Zeta := complex(sin2Xi*cosh2Eta, cos2Xi*sinh2Eta)
+	cos2Zeta := complex(cos2Xi*cosh2Eta, -sin2Xi*sinh2Eta)
+
+	// b_k = c_k + 2cos(2ζ)·b_{k+1} − b_{k+2}, from the last term down.
+	var b1, b2 complex128
+	for k := len(c) - 1; k >= 0; k-- {
+		b1, b2 = complex(c[k], 0)+2*cos2Zeta*b1-b2, b1
+	}
+
+	sum := b1 * sin2Zeta
+	return real(sum), imag(sum)
 }
 
 // krugerBeta returns the six coefficients of the inverse Krüger series for
@@ -201,12 +224,8 @@ func (p UTMProjection) Unproject(utm UTMCoord, zone int, south bool) (GeodeticCo
 	eta := (utm.EastingM - utmFalseEastingM) / p.k0A
 
 	// Remove the ellipsoid correction to get back to the sphere.
-	xiPrime, etaPrime := xi, eta
-	for j := 1; j <= len(p.beta); j++ {
-		k := 2 * float64(j)
-		xiPrime -= p.beta[j-1] * math.Sin(k*xi) * math.Cosh(k*eta)
-		etaPrime -= p.beta[j-1] * math.Cos(k*xi) * math.Sinh(k*eta)
-	}
+	dXi, dEta := krugerSeries(p.beta, xi, eta)
+	xiPrime, etaPrime := xi-dXi, eta-dEta
 
 	// Undo the sphere projection: tauPrime = tan(conformal latitude).
 	sinXiP, cosXiP := math.Sincos(xiPrime)

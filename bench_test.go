@@ -58,3 +58,14 @@ func BenchmarkUTMProjection(b *testing.B) {
 		p.Project(benchGeodetic, 37, true)
 	}
 }
+
+func BenchmarkUTMUnproject(b *testing.B) {
+	p, err := NewUTMProjection(WGS84())
+	if err != nil {
+		b.Fatal(err)
+	}
+	utm := UTMCoord{EastingM: 257634.5018263317, NorthingM: 9857079.966030994}
+	for b.Loop() {
+		p.Unproject(utm, 37, true)
+	}
+}

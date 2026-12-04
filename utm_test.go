@@ -252,3 +252,28 @@ func TestFromUTMValidation(t *testing.T) {
 		})
 	}
 }
+
+// TestKrugerSeries checks the Clenshaw summation against the series summed
+// term by term, across a whole zone and beyond.
+func TestKrugerSeries(t *testing.T) {
+	const tol = 1e-15 // radians; about 6 nm on the ground
+
+	n := WGS84().Flattening / (2 - WGS84().Flattening)
+	for _, c := range [][6]float64{krugerAlpha(n), krugerBeta(n)} {
+		for xi := -1.5; xi <= 1.5; xi += 0.25 {
+			for eta := -0.15; eta <= 0.15; eta += 0.05 {
+				var wantXi, wantEta float64
+				for j := 1; j <= 6; j++ {
+					k := 2 * float64(j)
+					wantXi += c[j-1] * math.Sin(k*xi) * math.Cosh(k*eta)
+					wantEta += c[j-1] * math.Cos(k*xi) * math.Sinh(k*eta)
+				}
+				gotXi, gotEta := krugerSeries(c, xi, eta)
+				if !almostEqual(gotXi, wantXi, tol) || !almostEqual(gotEta, wantEta, tol) {
+					t.Errorf("krugerSeries at (%v, %v) = (%g, %g), want (%g, %g)",
+						xi, eta, gotXi, gotEta, wantXi, wantEta)
+				}
+			}
+		}
+	}
+}
