@@ -29,6 +29,7 @@ type UTMProjection struct {
 	e     float64    // first eccentricity
 	k0A   float64    // k0 times the rectifying radius A
 	alpha [6]float64 // forward Krüger coefficients
+	beta  [6]float64 // inverse Krüger coefficients
 }
 
 // NewUTMProjection prepares a UTM projection for the given ellipsoid. It
@@ -50,6 +51,7 @@ func NewUTMProjection(ell Ellipsoid) (UTMProjection, error) {
 		e:     ell.Eccentricity(),
 		k0A:   utmK0 * A,
 		alpha: krugerAlpha(n),
+		beta:  krugerBeta(n),
 	}, nil
 }
 
@@ -129,6 +131,24 @@ func krugerAlpha(n float64) [6]float64 {
 	}
 }
 
+// krugerBeta returns the six coefficients of the inverse Krüger series for
+// third flattening n (Karney 2011, eq. 36).
+func krugerBeta(n float64) [6]float64 {
+	n2 := n * n
+	n3 := n2 * n
+	n4 := n3 * n
+	n5 := n4 * n
+	n6 := n5 * n
+	return [6]float64{
+		n/2 - 2*n2/3 + 37*n3/96 - n4/360 - 81*n5/512 + 96199*n6/604800,
+		n2/48 + n3/15 - 437*n4/1440 + 46*n5/105 - 1118711*n6/3870720,
+		17*n3/480 - 37*n4/840 - 209*n5/4480 + 5569*n6/90720,
+		4397*n4/161280 - 11*n5/504 - 830251*n6/7257600,
+		4583*n5/161280 - 108847*n6/3991680,
+		20648693 * n6 / 638668800,
+	}
+}
+
 // UTMZone returns the UTM zone (1 to 60) that contains the given longitude in
 // degrees. Each zone is 6 degrees wide, starting with zone 1 at -180:
 //
@@ -154,4 +174,77 @@ func UTMZone(lon float64) (int, error) {
 		zone = 60
 	}
 	return zone, nil
+}
+
+// Unproject converts a UTM easting and northing in the given zone (1 to 60)
+// and hemisphere back to latitude and longitude, the inverse of Project. The
+// returned height is 0. It returns an error if the easting or northing is
+// NaN or infinite, or the zone is invalid.
+func (p UTMProjection) Unproject(utm UTMCoord, zone int, south bool) (GeodeticCoord, error) {
+	for _, c := range []struct {
+		name  string
+		value float64
+	}{{"easting", utm.EastingM}, {"northing", utm.NorthingM}} {
+		if err := checkFinite(c.name, c.value); err != nil {
+			return GeodeticCoord{}, fmt.Errorf("utm unproject: %w", err)
+		}
+	}
+	if zone < 1 || zone > 60 {
+		return GeodeticCoord{}, fmt.Errorf("utm unproject: zone must be in [1, 60], got %d", zone)
+	}
+
+	northing := utm.NorthingM
+	if south {
+		northing -= utmFalseNorthingM
+	}
+	xi := northing / p.k0A
+	eta := (utm.EastingM - utmFalseEastingM) / p.k0A
+
+	// Remove the ellipsoid correction to get back to the sphere.
+	xiPrime, etaPrime := xi, eta
+	for j := 1; j <= len(p.beta); j++ {
+		k := 2 * float64(j)
+		xiPrime -= p.beta[j-1] * math.Sin(k*xi) * math.Cosh(k*eta)
+		etaPrime -= p.beta[j-1] * math.Cos(k*xi) * math.Sinh(k*eta)
+	}
+
+	// Undo the sphere projection: tauPrime = tan(conformal latitude).
+	sinXiP, cosXiP := math.Sincos(xiPrime)
+	sinhEtaP := math.Sinh(etaPrime)
+	tauPrime := sinXiP / math.Sqrt(sinhEtaP*sinhEtaP+cosXiP*cosXiP)
+	dLon := math.Atan2(sinhEtaP, cosXiP)
+
+	// Conformal to geodetic latitude has no closed form, so solve
+	// tau = tan(latitude) by Newton's method (Karney 2011, eqs. 19-21),
+	// starting from the conformal value. It converges in 2-3 iterations.
+	e2m := 1 - p.e*p.e
+	tau := tauPrime
+	for i := 0; i < 10; i++ {
+		sqrt1Tau2 := math.Sqrt(1 + tau*tau)
+		sigma := math.Sinh(p.e * math.Atanh(p.e*tau/sqrt1Tau2))
+		tauPrimeGuess := tau*math.Sqrt(1+sigma*sigma) - sigma*sqrt1Tau2
+		dTau := (tauPrime - tauPrimeGuess) / math.Sqrt(1+tauPrimeGuess*tauPrimeGuess) *
+			(1 + e2m*tau*tau) / (e2m * sqrt1Tau2)
+		tau += dTau
+		if math.Abs(dTau) < 1e-14 {
+			break
+		}
+	}
+
+	centralMeridian := float64(zone*6 - 183)
+	return GeodeticCoord{
+		LatitudeDeg:  radToDeg(math.Atan(tau)),
+		LongitudeDeg: centralMeridian + radToDeg(dLon),
+	}, nil
+}
+
+// FromUTM converts one UTM coordinate back to latitude and longitude. It
+// builds a new UTMProjection on every call; to convert many points on the
+// same ellipsoid, call NewUTMProjection once and use Unproject instead.
+func FromUTM(utm UTMCoord, ell Ellipsoid, zone int, south bool) (GeodeticCoord, error) {
+	p, err := NewUTMProjection(ell)
+	if err != nil {
+		return GeodeticCoord{}, err
+	}
+	return p.Unproject(utm, zone, south)
 }
